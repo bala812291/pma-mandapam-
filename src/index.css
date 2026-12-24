@@ -1,0 +1,54 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-maroon: #541C2B;
+  --color-maroon-dark: #3D121E;
+  --color-maroon-light: #72293D;
+  --color-gold: #C8A45D;
+  --color-gold-light: #E6CE9A;
+  --color-cream: #FFF8E9;
+  --color-ink: #292929;
+  --font-sans: "Inter", "Noto Sans Tamil", system-ui, -apple-system, sans-serif;
+}
+
+@layer base {
+  html {
+    font-family: "Inter", "Noto Sans Tamil", system-ui, -apple-system, sans-serif;
+  }
+  body {
+    background-color: #FFF8E9;
+    color: #292929;
+  }
+  .dark body {
+    background-color: #161114;
+    color: #F5ECE3;
+  }
+}
+
+/* Custom temple-themed scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(84, 28, 43, 0.28);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(84, 28, 43, 0.5);
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+  }
+}
