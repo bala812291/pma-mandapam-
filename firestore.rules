@@ -1,0 +1,534 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Model (Sri Pattumuthu Ayyanar Temple & Mandabam)
+    // ===============================================================
+    // Strictly internal admin-only system. Unauthenticated reads/writes
+    // are denied on every collection.
+    //
+    // Collection: profiles/{uid}
+    //   Fields: id (string), email (string), full_name (string), phone (string|null),
+    //           role_code ('super_admin'|'temple_admin'|'accountant'|'booking_manager'|'staff'),
+    //           role_name_en (string), role_name_ta (string), is_active (bool),
+    //           last_login_at (string|null), created_at (string), updated_at (string)
+    // Collection: roles/{roleCode}
+    // Collection: login_history/{id} (append-only)
+    // Collection: audit_logs/{id} (append-only immutable)
+    // Collection: app_settings/{key}
+    // Collection: mandabams/{id}
+    // Collection: function_types/{id}, function_rate_history/{id} (append-only)
+    // Collection: customers/{id}
+    // Collection: bookings/{id}, mandabam_date_locks/{lockId}
+    // Collection: vessels/{id}, vessel_stock_movements/{id} (append-only)
+    // Collection: vessel_issues/{id}, vessel_returns/{id} (append-only)
+    // Collection: booking_payments/{id}, vessel_payments/{id}, donations/{id}, idempotency_locks/{key}
+    // Collection: income/{id}, expenses/{id}, financial_accounts/{id}, financial_transactions/{id} (append-only)
+    // Collection: receipts/{id} (immutable except reprint_count +1)
+    // Collection: festivals_events/{id}
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function uidUnchanged() {
+      return !('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid;
+    }
+
+    function uidNotModified() {
+      return !('uid' in request.resource.data) || request.resource.data.uid == resource.data.uid;
+    }
+
+    function hasProfile() {
+      return isAuthenticated() && exists(/databases/$(database)/documents/profiles/$(request.auth.uid));
+    }
+
+    function profileData() {
+      return get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data;
+    }
+
+    function isActiveAdmin() {
+      return hasProfile() && profileData().is_active == true;
+    }
+
+    function role() {
+      return profileData().role_code;
+    }
+
+    function isSuperAdmin() {
+      return isActiveAdmin() && role() == 'super_admin';
+    }
+
+    function hasAnyRole(rolesList) {
+      return isActiveAdmin() && (role() in rolesList);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyStr(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptStr(val, maxLen) {
+      return val == null || (val is string && val.size() <= maxLen);
+    }
+
+    function isNonNegNum(val) {
+      return (val is int || val is float) && val >= 0;
+    }
+
+    function isPosNum(val) {
+      return (val is int || val is float) && val > 0;
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() <= 200 &&
+        email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$");
+    }
+
+    function isValidRoleCode(code) {
+      return code in ['super_admin', 'temple_admin', 'accountant', 'booking_manager', 'staff'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update)
+    // ===============================================================
+
+    function isValidProfile(data) {
+      return hasRequiredFields(['id', 'email', 'full_name', 'role_code', 'is_active', 'created_at']) &&
+        hasOnlyAllowedFields([
+          'id', 'email', 'full_name', 'phone', 'role_code', 'role_name_en',
+          'role_name_ta', 'is_active', 'last_login_at', 'created_at', 'updated_at'
+        ]) &&
+        isValidEmail(data.email) &&
+        isNonEmptyStr(data.full_name, 150) &&
+        isOptStr(data.phone, 30) &&
+        isValidRoleCode(data.role_code) &&
+        data.is_active is bool;
+    }
+
+    function isValidCustomer(data) {
+      return hasRequiredFields(['id', 'customer_code', 'name', 'mobile', 'is_active', 'created_at']) &&
+        hasOnlyAllowedFields([
+          'id', 'customer_code', 'name', 'mobile', 'address', 'location',
+          'notes', 'is_active', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.customer_code, 40) &&
+        isNonEmptyStr(data.name, 150) &&
+        isNonEmptyStr(data.mobile, 30) &&
+        isOptStr(data.address, 500) &&
+        isOptStr(data.location, 150) &&
+        isOptStr(data.notes, 1000) &&
+        data.is_active is bool;
+    }
+
+    function isValidFunctionType(data) {
+      return hasRequiredFields(['id', 'code', 'name_en', 'name_ta', 'base_rate_paise', 'is_verified', 'is_active']) &&
+        hasOnlyAllowedFields([
+          'id', 'code', 'name_en', 'name_ta', 'base_rate_paise', 'special_rate_paise',
+          'effective_date', 'is_verified', 'is_active', 'description', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.code, 40) &&
+        isNonEmptyStr(data.name_en, 150) &&
+        isNonEmptyStr(data.name_ta, 150) &&
+        isNonNegNum(data.base_rate_paise) &&
+        (data.special_rate_paise == null || isNonNegNum(data.special_rate_paise)) &&
+        isOptStr(data.description, 500) &&
+        data.is_verified is bool &&
+        data.is_active is bool;
+    }
+
+    function isValidBooking(data) {
+      return hasRequiredFields([
+          'id', 'booking_code', 'mandabam_id', 'customer_id', 'customer_name', 'contact_number',
+          'booking_date', 'function_date', 'function_type_id', 'function_rate_snapshot_paise',
+          'final_amount_paise', 'remaining_balance_paise', 'booking_status', 'payment_status'
+        ]) &&
+        isNonEmptyStr(data.booking_code, 50) &&
+        isNonEmptyStr(data.customer_name, 150) &&
+        isNonEmptyStr(data.contact_number, 30) &&
+        isOptStr(data.location, 150) &&
+        isOptStr(data.notes, 1000) &&
+        isNonNegNum(data.function_rate_snapshot_paise) &&
+        isNonNegNum(data.discount_paise) &&
+        (data.manual_adjustment_paise is int || data.manual_adjustment_paise is float) &&
+        isNonNegNum(data.final_amount_paise) &&
+        isNonNegNum(data.advance_paid_paise) &&
+        isNonNegNum(data.total_paid_paise) &&
+        isNonNegNum(data.remaining_balance_paise) &&
+        data.booking_status in ['pending', 'confirmed', 'completed', 'cancelled'] &&
+        data.payment_status in ['unpaid', 'advance_paid', 'partially_paid', 'fully_paid', 'refunded'];
+    }
+
+    function isValidVessel(data) {
+      return hasRequiredFields([
+          'id', 'vessel_code', 'name_ta', 'category', 'initial_stock',
+          'available_stock', 'damaged_stock', 'missing_stock', 'rate_configured', 'is_active'
+        ]) &&
+        hasOnlyAllowedFields([
+          'id', 'vessel_code', 'name_ta', 'name_en', 'category', 'initial_stock',
+          'available_stock', 'damaged_stock', 'missing_stock', 'daily_rate_paise',
+          'rate_configured', 'description', 'is_active', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.vessel_code, 40) &&
+        isNonEmptyStr(data.name_ta, 150) &&
+        isOptStr(data.name_en, 150) &&
+        isNonEmptyStr(data.category, 100) &&
+        isOptStr(data.description, 500) &&
+        isNonNegNum(data.initial_stock) &&
+        isNonNegNum(data.available_stock) &&
+        isNonNegNum(data.damaged_stock) &&
+        isNonNegNum(data.missing_stock) &&
+        (data.daily_rate_paise == null || isNonNegNum(data.daily_rate_paise)) &&
+        data.rate_configured is bool &&
+        data.is_active is bool;
+    }
+
+    function isValidVesselIssue(data) {
+      return hasRequiredFields([
+          'id', 'issue_code', 'customer_id', 'customer_name', 'contact_number',
+          'issue_date', 'expected_return_date', 'rental_days', 'total_rental_paise',
+          'balance_paise', 'payment_status', 'issue_status', 'items'
+        ]) &&
+        isNonEmptyStr(data.issue_code, 50) &&
+        isNonEmptyStr(data.customer_name, 150) &&
+        isNonEmptyStr(data.contact_number, 30) &&
+        isOptStr(data.notes, 1000) &&
+        isPosNum(data.rental_days) &&
+        isNonNegNum(data.total_rental_paise) &&
+        isNonNegNum(data.advance_paid_paise) &&
+        isNonNegNum(data.total_paid_paise) &&
+        isNonNegNum(data.balance_paise) &&
+        data.items is list && data.items.size() > 0 && data.items.size() <= 100 &&
+        data.issue_status in ['issued', 'partially_returned', 'returned', 'closed'] &&
+        data.payment_status in ['unpaid', 'advance_paid', 'partially_paid', 'fully_paid', 'refunded'];
+    }
+
+    function isValidPaymentRecord(data) {
+      return hasRequiredFields(['id', 'payment_code', 'customer_id', 'payment_date', 'amount_paise', 'payment_mode', 'account_id']) &&
+        isNonEmptyStr(data.payment_code, 50) &&
+        isPosNum(data.amount_paise) &&
+        isNonEmptyStr(data.payment_mode, 40) &&
+        isOptStr(data.notes, 1000);
+    }
+
+    function isValidIncome(data) {
+      return hasRequiredFields(['id', 'income_code', 'income_date', 'category', 'description', 'amount_paise', 'payment_mode', 'account_id', 'status']) &&
+        isNonEmptyStr(data.income_code, 50) &&
+        data.category in [
+          'Function Booking Income', 'Vessel Rental Income', 'Donations',
+          'Pooja Income', 'Festival Income', 'Other Income'
+        ] &&
+        isNonEmptyStr(data.description, 500) &&
+        isPosNum(data.amount_paise) &&
+        data.status in ['draft', 'posted', 'reversed'];
+    }
+
+    function isValidExpense(data) {
+      return hasRequiredFields(['id', 'expense_code', 'expense_date', 'category', 'description', 'amount_paise', 'payment_mode', 'account_id', 'status']) &&
+        isNonEmptyStr(data.expense_code, 50) &&
+        data.category in [
+          'Temple Maintenance', 'Electricity', 'Water', 'Staff Salary',
+          'Festival Expenses', 'Cleaning', 'Repairs', 'General Expenses'
+        ] &&
+        isNonEmptyStr(data.description, 500) &&
+        isPosNum(data.amount_paise) &&
+        data.status in ['posted', 'reversed'];
+    }
+
+    function isValidDonation(data) {
+      return hasRequiredFields(['id', 'donation_code', 'donor_name', 'donation_date', 'category', 'amount_paise', 'payment_mode', 'account_id']) &&
+        isNonEmptyStr(data.donation_code, 50) &&
+        isNonEmptyStr(data.donor_name, 150) &&
+        isPosNum(data.amount_paise) &&
+        isOptStr(data.purpose, 500);
+    }
+
+    function isValidAccount(data) {
+      return hasRequiredFields(['id', 'account_code', 'name_en', 'name_ta', 'account_type', 'opening_balance_paise', 'is_active']) &&
+        isNonEmptyStr(data.account_code, 40) &&
+        isNonEmptyStr(data.name_en, 150) &&
+        isNonEmptyStr(data.name_ta, 150) &&
+        data.account_type in ['cash', 'bank', 'other'] &&
+        (data.opening_balance_paise is int || data.opening_balance_paise is float) &&
+        data.is_active is bool;
+    }
+
+    function isValidLedgerTxn(data) {
+      return hasRequiredFields(['txn_code', 'txn_date', 'account_id', 'direction', 'amount_paise', 'category', 'description', 'reference_type', 'reference_id']) &&
+        isNonEmptyStr(data.txn_code, 50) &&
+        data.direction in ['credit', 'debit'] &&
+        isPosNum(data.amount_paise) &&
+        isNonEmptyStr(data.description, 500);
+    }
+
+    function isValidReceipt(data) {
+      return hasRequiredFields(['id', 'receipt_number', 'receipt_type', 'reference_type', 'reference_id', 'customer_name', 'receipt_date']) &&
+        isNonEmptyStr(data.receipt_number, 60) &&
+        data.receipt_type in [
+          'booking', 'advance_payment', 'final_payment',
+          'vessel_issue', 'vessel_return', 'vessel_rental',
+          'donation', 'general_income'
+        ] &&
+        isNonEmptyStr(data.customer_name, 150) &&
+        isNonNegNum(data.total_amount_paise) &&
+        isNonNegNum(data.paid_amount_paise) &&
+        isNonNegNum(data.balance_amount_paise);
+    }
+
+    function isValidFestival(data) {
+      return hasRequiredFields(['id', 'event_code', 'title_en', 'title_ta', 'event_date', 'event_type', 'blocks_mandabam', 'is_active']) &&
+        isNonEmptyStr(data.title_en, 200) &&
+        isNonEmptyStr(data.title_ta, 200) &&
+        data.event_type in ['festival', 'pooja', 'special_event', 'blocked_date'] &&
+        data.blocks_mandabam is bool &&
+        isNonNegNum(data.budget_paise) &&
+        data.is_active is bool;
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Profiles: No mixed-content PII exposure. Users read only own profile; Super Admin reads/manages all.
+    match /profiles/{uid} {
+      allow read: if isOwner(uid) || isSuperAdmin();
+      allow create: if isSuperAdmin() && isValidProfile(request.resource.data) && uidUnchanged();
+      allow update: if isSuperAdmin() && isValidProfile(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'email', 'created_at']) && uidNotModified();
+      allow delete: if false;
+    }
+
+    // Last-login timestamp update allowed for own profile without altering role/status
+    match /profiles/{uid} {
+      allow update: if isOwner(uid) && isActiveAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_login_at']) &&
+        isOptStr(request.resource.data.last_login_at, 60);
+    }
+
+    match /roles/{roleCode} {
+      allow read: if isActiveAdmin();
+      allow create, update: if isSuperAdmin() && isNonEmptyStr(request.resource.data.code, 40);
+      allow delete: if false;
+    }
+
+    match /login_history/{id} {
+      allow read: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']);
+      allow create: if isAuthenticated() &&
+        hasRequiredFields(['email', 'status', 'created_at']) &&
+        isValidEmail(request.resource.data.email) &&
+        request.resource.data.status in ['success', 'failed', 'logout'] &&
+        request.resource.data.user_id == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Immutable Audit Trail
+    match /audit_logs/{id} {
+      allow read: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']);
+      allow create: if isActiveAdmin() &&
+        hasRequiredFields(['action', 'module', 'created_at']) &&
+        isNonEmptyStr(request.resource.data.action, 100) &&
+        isNonEmptyStr(request.resource.data.module, 60) &&
+        request.resource.data.user_id == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    match /app_settings/{key} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin']) &&
+        hasRequiredFields(['value_json']);
+      allow delete: if false;
+    }
+
+    match /mandabams/{id} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin']) &&
+        hasRequiredFields(['id', 'code', 'name_en', 'name_ta', 'location', 'capacity', 'is_active']) &&
+        isNonEmptyStr(request.resource.data.name_en, 150) &&
+        isNonEmptyStr(request.resource.data.name_ta, 150) &&
+        isPosNum(request.resource.data.capacity);
+      allow delete: if false;
+    }
+
+    match /function_types/{id} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin']) &&
+        isValidFunctionType(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /function_rate_history/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin']) &&
+        hasRequiredFields(['function_type_id', 'new_rate_paise', 'effective_date', 'created_at']) &&
+        isNonNegNum(request.resource.data.new_rate_paise);
+      allow update, delete: if false;
+    }
+
+    match /customers/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+        isValidCustomer(request.resource.data);
+      allow update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+        isValidCustomer(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'customer_code', 'created_at']);
+      allow delete: if false;
+    }
+
+    match /bookings/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+        isValidBooking(request.resource.data);
+      allow update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager', 'accountant']) &&
+        isValidBooking(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'booking_code', 'function_rate_snapshot_paise', 'created_at']);
+      allow delete: if false;
+    }
+
+    match /mandabam_date_locks/{lockId} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+        hasRequiredFields(['booking_id', 'booking_code', 'mandabam_id', 'function_date']);
+      allow delete: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']);
+    }
+
+    match /vessels/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin']) &&
+        isValidVessel(request.resource.data);
+      allow update: if isActiveAdmin() &&
+        isValidVessel(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'vessel_code', 'created_at']);
+      allow delete: if false;
+    }
+
+    match /vessel_stock_movements/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() &&
+        hasRequiredFields(['vessel_id', 'movement_type', 'quantity_delta', 'balance_after', 'created_at']) &&
+        isNonNegNum(request.resource.data.balance_after);
+      allow update, delete: if false;
+    }
+
+    match /vessel_issues/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidVesselIssue(request.resource.data);
+      allow update: if isActiveAdmin() &&
+        isValidVesselIssue(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'issue_code', 'rental_days', 'total_rental_paise', 'created_at']);
+      allow delete: if false;
+    }
+
+    match /vessel_returns/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() &&
+        hasRequiredFields(['id', 'return_code', 'issue_id', 'return_date', 'items', 'created_at']);
+      allow update, delete: if false;
+    }
+
+    match /booking_payments/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin', 'accountant', 'booking_manager']) &&
+        isValidPaymentRecord(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /vessel_payments/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidPaymentRecord(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /donations/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
+        isValidDonation(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /idempotency_locks/{key} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && hasRequiredFields(['reference_type', 'created_at']);
+      allow update, delete: if false;
+    }
+
+    match /income/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidIncome(request.resource.data);
+      allow update: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
+        isValidIncome(request.resource.data) &&
+        areImmutableFieldsUnchanged(['id', 'income_code', 'created_at']) &&
+        (resource.data.status == 'draft' ||
+          (resource.data.status == 'posted' && request.resource.data.status == 'reversed' &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated_at'])));
+      allow delete: if false;
+    }
+
+    match /expenses/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
+        isValidExpense(request.resource.data);
+      allow update: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
+        isValidExpense(request.resource.data) &&
+        resource.data.status == 'posted' &&
+        request.resource.data.status == 'reversed' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+      allow delete: if false;
+    }
+
+    match /financial_accounts/{id} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
+        isValidAccount(request.resource.data);
+      allow delete: if false;
+    }
+
+    match /financial_transactions/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidLedgerTxn(request.resource.data);
+      allow update, delete: if false;
+    }
+
+    match /receipts/{id} {
+      allow read: if isActiveAdmin();
+      allow create: if isActiveAdmin() && isValidReceipt(request.resource.data);
+      allow update: if isActiveAdmin() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reprint_count']) &&
+        request.resource.data.reprint_count == resource.data.reprint_count + 1;
+      allow delete: if false;
+    }
+
+    match /festivals_events/{id} {
+      allow read: if isActiveAdmin();
+      allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+        isValidFestival(request.resource.data);
+      allow delete: if false;
+    }
+
+    // Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

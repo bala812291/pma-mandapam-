@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
+import { onAuthStateChanged } from "firebase/auth";
 import type { AuthUser } from "../../shared/types";
 import {
   apiFetch,
@@ -7,6 +8,7 @@ import {
   getStoredUser,
   setStoredSession
 } from "../lib/api";
+import { getFirebaseAuth, isFirebaseMode } from "../lib/firebase";
 
 interface AuthContextValue {
   user: AuthUser | null;
@@ -20,9 +22,35 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(() => getStoredUser<AuthUser>());
-  const [loading, setLoading] = useState<boolean>(Boolean(getStoredToken()));
+  const [loading, setLoading] = useState<boolean>(
+    isFirebaseMode ? true : Boolean(getStoredToken())
+  );
 
   useEffect(() => {
+    if (isFirebaseMode) {
+      const auth = getFirebaseAuth();
+      const unsub = onAuthStateChanged(auth, async (fbUser) => {
+        if (!fbUser) {
+          clearStoredSession();
+          setUser(null);
+          setLoading(false);
+          return;
+        }
+        try {
+          const token = await fbUser.getIdToken();
+          const res = await apiFetch<{ user: AuthUser }>("/api/auth/me");
+          setUser(res.user);
+          setStoredSession(token, res.user);
+        } catch {
+          clearStoredSession();
+          setUser(null);
+        } finally {
+          setLoading(false);
+        }
+      });
+      return () => unsub();
+    }
+
     const token = getStoredToken();
     if (!token) {
       setLoading(false);

@@ -1,3 +1,6 @@
+import { isFirebaseMode } from "./firebase";
+import { firebaseApiRequest } from "./firebaseApi";
+
 const TOKEN_KEY = "pma_admin_token";
 const USER_KEY = "pma_admin_user";
 
@@ -37,6 +40,18 @@ export async function apiFetch<T = unknown>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
+  if (isFirebaseMode) {
+    try {
+      return await firebaseApiRequest<T>(path, options);
+    } catch (err: any) {
+      if (err?.status === 401 && !path.includes("/auth/login")) {
+        clearStoredSession();
+        window.location.href = "/login";
+      }
+      throw new ApiError(err?.message || "Firebase request failed", err?.status || 500);
+    }
+  }
+
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
   if (!headers.has("Content-Type") && options.body) {
