@@ -9,11 +9,10 @@ service cloud.firestore {
     // are denied on every collection.
     //
     // Collection: profiles/{uid}
-    //   Fields: id (string), email (string), full_name (string), phone (string|null),
-    //           role_code ('super_admin'|'temple_admin'|'accountant'|'booking_manager'|'staff'),
-    //           role_name_en (string), role_name_ta (string), is_active (bool),
-    //           last_login_at (string|null), created_at (string), updated_at (string)
+    //   Fields: id, email, full_name, phone, role_code, role_name_en,
+    //           role_name_ta, is_active, last_login_at, created_at, updated_at
     // Collection: roles/{roleCode}
+    //   Fields: code, name_en, name_ta, description, permissions, created_at, updated_at
     // Collection: login_history/{id} (append-only)
     // Collection: audit_logs/{id} (append-only immutable)
     // Collection: app_settings/{key}
@@ -101,6 +100,10 @@ service cloud.firestore {
       return (val is int || val is float) && val > 0;
     }
 
+    function isDateYmd(val) {
+      return val is string && val.matches("^\\d{4}-\\d{2}-\\d{2}$");
+    }
+
     function isValidEmail(email) {
       return email is string &&
         email.size() <= 200 &&
@@ -109,6 +112,10 @@ service cloud.firestore {
 
     function isValidRoleCode(code) {
       return code in ['super_admin', 'temple_admin', 'accountant', 'booking_manager', 'staff'];
+    }
+
+    function isValidPaymentStatus(st) {
+      return st in ['unpaid', 'advance_paid', 'partially_paid', 'fully_paid', 'refunded'];
     }
 
     // ===============================================================
@@ -121,10 +128,16 @@ service cloud.firestore {
           'id', 'email', 'full_name', 'phone', 'role_code', 'role_name_en',
           'role_name_ta', 'is_active', 'last_login_at', 'created_at', 'updated_at'
         ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isValidEmail(data.email) &&
         isNonEmptyStr(data.full_name, 150) &&
         isOptStr(data.phone, 30) &&
         isValidRoleCode(data.role_code) &&
+        isOptStr(data.role_name_en, 80) &&
+        isOptStr(data.role_name_ta, 80) &&
+        isOptStr(data.last_login_at, 60) &&
+        isNonEmptyStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.is_active is bool;
     }
 
@@ -134,12 +147,15 @@ service cloud.firestore {
           'id', 'customer_code', 'name', 'mobile', 'address', 'location',
           'notes', 'is_active', 'created_at', 'updated_at'
         ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.customer_code, 40) &&
         isNonEmptyStr(data.name, 150) &&
         isNonEmptyStr(data.mobile, 30) &&
         isOptStr(data.address, 500) &&
         isOptStr(data.location, 150) &&
         isOptStr(data.notes, 1000) &&
+        isNonEmptyStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.is_active is bool;
     }
 
@@ -149,12 +165,16 @@ service cloud.firestore {
           'id', 'code', 'name_en', 'name_ta', 'base_rate_paise', 'special_rate_paise',
           'effective_date', 'is_verified', 'is_active', 'description', 'created_at', 'updated_at'
         ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.code, 40) &&
         isNonEmptyStr(data.name_en, 150) &&
         isNonEmptyStr(data.name_ta, 150) &&
         isNonNegNum(data.base_rate_paise) &&
         (data.special_rate_paise == null || isNonNegNum(data.special_rate_paise)) &&
+        isDateYmd(data.effective_date) &&
         isOptStr(data.description, 500) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.is_verified is bool &&
         data.is_active is bool;
     }
@@ -165,11 +185,35 @@ service cloud.firestore {
           'booking_date', 'function_date', 'function_type_id', 'function_rate_snapshot_paise',
           'final_amount_paise', 'remaining_balance_paise', 'booking_status', 'payment_status'
         ]) &&
+        hasOnlyAllowedFields([
+          'id', 'booking_code', 'mandabam_id', 'mandabam_name_en', 'mandabam_name_ta',
+          'customer_id', 'customer_name', 'contact_number', 'location',
+          'booking_date', 'function_date', 'function_slot', 'function_type_id',
+          'function_type_name_snapshot', 'function_rate_snapshot_paise',
+          'discount_paise', 'manual_adjustment_paise', 'final_amount_paise',
+          'advance_paid_paise', 'total_paid_paise', 'remaining_balance_paise',
+          'payment_option', 'booking_status', 'payment_status', 'notes',
+          'created_by', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.booking_code, 50) &&
+        isNonEmptyStr(data.mandabam_id, 128) &&
+        isOptStr(data.mandabam_name_en, 150) &&
+        isOptStr(data.mandabam_name_ta, 150) &&
+        isNonEmptyStr(data.customer_id, 128) &&
         isNonEmptyStr(data.customer_name, 150) &&
         isNonEmptyStr(data.contact_number, 30) &&
         isOptStr(data.location, 150) &&
+        isDateYmd(data.booking_date) &&
+        isDateYmd(data.function_date) &&
+        isOptStr(data.function_slot, 30) &&
+        isNonEmptyStr(data.function_type_id, 128) &&
+        isOptStr(data.function_type_name_snapshot, 200) &&
+        isOptStr(data.payment_option, 40) &&
         isOptStr(data.notes, 1000) &&
+        isOptStr(data.created_by, 128) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         isNonNegNum(data.function_rate_snapshot_paise) &&
         isNonNegNum(data.discount_paise) &&
         (data.manual_adjustment_paise is int || data.manual_adjustment_paise is float) &&
@@ -177,8 +221,9 @@ service cloud.firestore {
         isNonNegNum(data.advance_paid_paise) &&
         isNonNegNum(data.total_paid_paise) &&
         isNonNegNum(data.remaining_balance_paise) &&
+        data.total_paid_paise + data.remaining_balance_paise == data.final_amount_paise &&
         data.booking_status in ['pending', 'confirmed', 'completed', 'cancelled'] &&
-        data.payment_status in ['unpaid', 'advance_paid', 'partially_paid', 'fully_paid', 'refunded'];
+        isValidPaymentStatus(data.payment_status);
     }
 
     function isValidVessel(data) {
@@ -191,11 +236,14 @@ service cloud.firestore {
           'available_stock', 'damaged_stock', 'missing_stock', 'daily_rate_paise',
           'rate_configured', 'description', 'is_active', 'created_at', 'updated_at'
         ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.vessel_code, 40) &&
         isNonEmptyStr(data.name_ta, 150) &&
         isOptStr(data.name_en, 150) &&
         isNonEmptyStr(data.category, 100) &&
         isOptStr(data.description, 500) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         isNonNegNum(data.initial_stock) &&
         isNonNegNum(data.available_stock) &&
         isNonNegNum(data.damaged_stock) &&
@@ -211,99 +259,250 @@ service cloud.firestore {
           'issue_date', 'expected_return_date', 'rental_days', 'total_rental_paise',
           'balance_paise', 'payment_status', 'issue_status', 'items'
         ]) &&
+        hasOnlyAllowedFields([
+          'id', 'issue_code', 'customer_id', 'customer_name', 'contact_number',
+          'location', 'booking_id', 'issue_date', 'expected_return_date',
+          'actual_return_date', 'rental_days', 'total_rental_paise',
+          'advance_paid_paise', 'total_paid_paise', 'balance_paise',
+          'payment_status', 'issue_status', 'issued_by', 'issued_by_name',
+          'notes', 'items', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.issue_code, 50) &&
+        isNonEmptyStr(data.customer_id, 128) &&
         isNonEmptyStr(data.customer_name, 150) &&
         isNonEmptyStr(data.contact_number, 30) &&
+        isOptStr(data.location, 150) &&
+        isOptStr(data.booking_id, 128) &&
+        isDateYmd(data.issue_date) &&
+        isDateYmd(data.expected_return_date) &&
+        (data.actual_return_date == null || isDateYmd(data.actual_return_date)) &&
+        isOptStr(data.issued_by, 128) &&
+        isOptStr(data.issued_by_name, 150) &&
         isOptStr(data.notes, 1000) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         isPosNum(data.rental_days) &&
         isNonNegNum(data.total_rental_paise) &&
         isNonNegNum(data.advance_paid_paise) &&
         isNonNegNum(data.total_paid_paise) &&
         isNonNegNum(data.balance_paise) &&
+        data.total_paid_paise + data.balance_paise == data.total_rental_paise &&
         data.items is list && data.items.size() > 0 && data.items.size() <= 100 &&
         data.issue_status in ['issued', 'partially_returned', 'returned', 'closed'] &&
-        data.payment_status in ['unpaid', 'advance_paid', 'partially_paid', 'fully_paid', 'refunded'];
+        isValidPaymentStatus(data.payment_status);
     }
 
-    function isValidPaymentRecord(data) {
-      return hasRequiredFields(['id', 'payment_code', 'customer_id', 'payment_date', 'amount_paise', 'payment_mode', 'account_id']) &&
+    function isValidPaymentRecord(data, refField, refCodeField) {
+      return hasRequiredFields(['id', 'payment_code', refField, 'customer_id', 'payment_date', 'amount_paise', 'payment_mode', 'account_id']) &&
+        hasOnlyAllowedFields([
+          'id', 'payment_code', refField, refCodeField, 'customer_id', 'customer_name',
+          'payment_date', 'amount_paise', 'payment_mode', 'transaction_ref',
+          'idempotency_key', 'account_id', 'account_name', 'is_advance',
+          'is_reversal', 'notes', 'received_by', 'received_by_name', 'created_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.payment_code, 50) &&
+        isNonEmptyStr(data.customer_id, 128) &&
+        isOptStr(data.customer_name, 150) &&
+        isDateYmd(data.payment_date) &&
         isPosNum(data.amount_paise) &&
         isNonEmptyStr(data.payment_mode, 40) &&
-        isOptStr(data.notes, 1000);
+        isOptStr(data.transaction_ref, 120) &&
+        isOptStr(data.idempotency_key, 120) &&
+        isNonEmptyStr(data.account_id, 128) &&
+        isOptStr(data.account_name, 150) &&
+        isOptStr(data.notes, 1000) &&
+        isOptStr(data.received_by, 128) &&
+        isOptStr(data.received_by_name, 150) &&
+        isOptStr(data.created_at, 60);
     }
 
     function isValidIncome(data) {
       return hasRequiredFields(['id', 'income_code', 'income_date', 'category', 'description', 'amount_paise', 'payment_mode', 'account_id', 'status']) &&
+        hasOnlyAllowedFields([
+          'id', 'income_code', 'income_date', 'category', 'description',
+          'amount_paise', 'payment_mode', 'transaction_ref', 'account_id',
+          'account_name', 'source_type', 'source_id', 'status', 'notes',
+          'created_by', 'created_by_name', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.income_code, 50) &&
+        isDateYmd(data.income_date) &&
         data.category in [
           'Function Booking Income', 'Vessel Rental Income', 'Donations',
           'Pooja Income', 'Festival Income', 'Other Income'
         ] &&
         isNonEmptyStr(data.description, 500) &&
         isPosNum(data.amount_paise) &&
+        isNonEmptyStr(data.payment_mode, 40) &&
+        isOptStr(data.transaction_ref, 120) &&
+        isNonEmptyStr(data.account_id, 128) &&
+        isOptStr(data.account_name, 150) &&
+        isOptStr(data.source_type, 40) &&
+        isOptStr(data.source_id, 128) &&
+        isOptStr(data.notes, 1000) &&
+        isOptStr(data.created_by, 128) &&
+        isOptStr(data.created_by_name, 150) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.status in ['draft', 'posted', 'reversed'];
     }
 
     function isValidExpense(data) {
       return hasRequiredFields(['id', 'expense_code', 'expense_date', 'category', 'description', 'amount_paise', 'payment_mode', 'account_id', 'status']) &&
+        hasOnlyAllowedFields([
+          'id', 'expense_code', 'expense_date', 'category', 'description',
+          'amount_paise', 'payment_mode', 'account_id', 'account_name',
+          'bill_attachment_path', 'bill_attachment_name', 'status', 'notes',
+          'created_by', 'created_by_name', 'created_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.expense_code, 50) &&
+        isDateYmd(data.expense_date) &&
         data.category in [
           'Temple Maintenance', 'Electricity', 'Water', 'Staff Salary',
           'Festival Expenses', 'Cleaning', 'Repairs', 'General Expenses'
         ] &&
         isNonEmptyStr(data.description, 500) &&
         isPosNum(data.amount_paise) &&
+        isNonEmptyStr(data.payment_mode, 40) &&
+        isNonEmptyStr(data.account_id, 128) &&
+        isOptStr(data.account_name, 150) &&
+        isOptStr(data.bill_attachment_path, 400) &&
+        isOptStr(data.bill_attachment_name, 200) &&
+        isOptStr(data.notes, 1000) &&
+        isOptStr(data.created_by, 128) &&
+        isOptStr(data.created_by_name, 150) &&
+        isOptStr(data.created_at, 60) &&
         data.status in ['posted', 'reversed'];
     }
 
     function isValidDonation(data) {
       return hasRequiredFields(['id', 'donation_code', 'donor_name', 'donation_date', 'category', 'amount_paise', 'payment_mode', 'account_id']) &&
+        hasOnlyAllowedFields([
+          'id', 'donation_code', 'customer_id', 'donor_name', 'contact_number',
+          'address', 'donation_date', 'category', 'purpose', 'amount_paise',
+          'payment_mode', 'transaction_ref', 'idempotency_key', 'account_id',
+          'account_name', 'is_reversal', 'notes', 'received_by',
+          'received_by_name', 'created_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.donation_code, 50) &&
+        isOptStr(data.customer_id, 128) &&
         isNonEmptyStr(data.donor_name, 150) &&
+        isOptStr(data.contact_number, 30) &&
+        isOptStr(data.address, 500) &&
+        isDateYmd(data.donation_date) &&
+        isNonEmptyStr(data.category, 100) &&
+        isOptStr(data.purpose, 500) &&
         isPosNum(data.amount_paise) &&
-        isOptStr(data.purpose, 500);
+        isNonEmptyStr(data.payment_mode, 40) &&
+        isOptStr(data.transaction_ref, 120) &&
+        isOptStr(data.idempotency_key, 120) &&
+        isNonEmptyStr(data.account_id, 128) &&
+        isOptStr(data.account_name, 150) &&
+        isOptStr(data.notes, 1000) &&
+        isOptStr(data.received_by, 128) &&
+        isOptStr(data.received_by_name, 150) &&
+        isOptStr(data.created_at, 60);
     }
 
     function isValidAccount(data) {
       return hasRequiredFields(['id', 'account_code', 'name_en', 'name_ta', 'account_type', 'opening_balance_paise', 'is_active']) &&
+        hasOnlyAllowedFields([
+          'id', 'account_code', 'name_en', 'name_ta', 'account_type',
+          'opening_balance_paise', 'is_active', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.account_code, 40) &&
         isNonEmptyStr(data.name_en, 150) &&
         isNonEmptyStr(data.name_ta, 150) &&
         data.account_type in ['cash', 'bank', 'other'] &&
         (data.opening_balance_paise is int || data.opening_balance_paise is float) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.is_active is bool;
     }
 
     function isValidLedgerTxn(data) {
       return hasRequiredFields(['txn_code', 'txn_date', 'account_id', 'direction', 'amount_paise', 'category', 'description', 'reference_type', 'reference_id']) &&
+        hasOnlyAllowedFields([
+          'txn_code', 'txn_date', 'account_id', 'account_name', 'direction',
+          'amount_paise', 'category', 'description', 'reference_type',
+          'reference_id', 'payment_mode', 'transaction_ref', 'is_reversal',
+          'created_by', 'created_by_name', 'created_at'
+        ]) &&
         isNonEmptyStr(data.txn_code, 50) &&
+        isDateYmd(data.txn_date) &&
+        isNonEmptyStr(data.account_id, 128) &&
+        isOptStr(data.account_name, 150) &&
         data.direction in ['credit', 'debit'] &&
         isPosNum(data.amount_paise) &&
-        isNonEmptyStr(data.description, 500);
+        isNonEmptyStr(data.category, 100) &&
+        isNonEmptyStr(data.description, 500) &&
+        isNonEmptyStr(data.reference_type, 60) &&
+        isNonEmptyStr(data.reference_id, 128) &&
+        isOptStr(data.payment_mode, 40) &&
+        isOptStr(data.transaction_ref, 120) &&
+        isOptStr(data.created_by, 128) &&
+        isOptStr(data.created_by_name, 150) &&
+        isOptStr(data.created_at, 60);
     }
 
     function isValidReceipt(data) {
       return hasRequiredFields(['id', 'receipt_number', 'receipt_type', 'reference_type', 'reference_id', 'customer_name', 'receipt_date']) &&
+        hasOnlyAllowedFields([
+          'id', 'receipt_number', 'receipt_type', 'reference_type', 'reference_id',
+          'customer_id', 'customer_name', 'receipt_date', 'total_amount_paise',
+          'paid_amount_paise', 'balance_amount_paise', 'payment_mode', 'payload_json',
+          'language', 'issued_by', 'issued_by_name', 'reprint_count', 'created_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
         isNonEmptyStr(data.receipt_number, 60) &&
         data.receipt_type in [
           'booking', 'advance_payment', 'final_payment',
           'vessel_issue', 'vessel_return', 'vessel_rental',
           'donation', 'general_income'
         ] &&
+        isNonEmptyStr(data.reference_type, 60) &&
+        isNonEmptyStr(data.reference_id, 128) &&
+        isOptStr(data.customer_id, 128) &&
         isNonEmptyStr(data.customer_name, 150) &&
+        isDateYmd(data.receipt_date) &&
         isNonNegNum(data.total_amount_paise) &&
         isNonNegNum(data.paid_amount_paise) &&
-        isNonNegNum(data.balance_amount_paise);
+        isNonNegNum(data.balance_amount_paise) &&
+        isOptStr(data.payment_mode, 40) &&
+        data.payload_json is map &&
+        data.language in ['en', 'ta'] &&
+        isOptStr(data.issued_by, 128) &&
+        isOptStr(data.issued_by_name, 150) &&
+        isNonNegNum(data.reprint_count) &&
+        isOptStr(data.created_at, 60);
     }
 
     function isValidFestival(data) {
       return hasRequiredFields(['id', 'event_code', 'title_en', 'title_ta', 'event_date', 'event_type', 'blocks_mandabam', 'is_active']) &&
+        hasOnlyAllowedFields([
+          'id', 'event_code', 'title_en', 'title_ta', 'event_date', 'end_date',
+          'event_type', 'mandabam_id', 'blocks_mandabam', 'budget_paise',
+          'notes', 'is_active', 'created_by', 'created_at', 'updated_at'
+        ]) &&
+        isNonEmptyStr(data.id, 128) &&
+        isNonEmptyStr(data.event_code, 40) &&
         isNonEmptyStr(data.title_en, 200) &&
         isNonEmptyStr(data.title_ta, 200) &&
+        isDateYmd(data.event_date) &&
+        (data.end_date == null || isDateYmd(data.end_date)) &&
         data.event_type in ['festival', 'pooja', 'special_event', 'blocked_date'] &&
+        isOptStr(data.mandabam_id, 128) &&
         data.blocks_mandabam is bool &&
         isNonNegNum(data.budget_paise) &&
+        isOptStr(data.notes, 1000) &&
+        isOptStr(data.created_by, 128) &&
+        isOptStr(data.created_at, 60) &&
+        isOptStr(data.updated_at, 60) &&
         data.is_active is bool;
     }
 
@@ -315,30 +514,38 @@ service cloud.firestore {
     match /profiles/{uid} {
       allow read: if isOwner(uid) || isSuperAdmin();
       allow create: if isSuperAdmin() && isValidProfile(request.resource.data) && uidUnchanged();
-      allow update: if isSuperAdmin() && isValidProfile(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'email', 'created_at']) && uidNotModified();
+      allow update: if (
+          isSuperAdmin() && isValidProfile(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'email', 'created_at']) && uidNotModified()
+        ) || (
+          isOwner(uid) && isActiveAdmin() &&
+          isValidProfile(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_login_at']) &&
+          isOptStr(request.resource.data.last_login_at, 60)
+        );
       allow delete: if false;
-    }
-
-    // Last-login timestamp update allowed for own profile without altering role/status
-    match /profiles/{uid} {
-      allow update: if isOwner(uid) && isActiveAdmin() &&
-        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['last_login_at']) &&
-        isOptStr(request.resource.data.last_login_at, 60);
     }
 
     match /roles/{roleCode} {
       allow read: if isActiveAdmin();
-      allow create, update: if isSuperAdmin() && isNonEmptyStr(request.resource.data.code, 40);
+      allow create, update: if isSuperAdmin() &&
+        hasRequiredFields(['code', 'name_en', 'name_ta', 'permissions']) &&
+        hasOnlyAllowedFields(['code', 'name_en', 'name_ta', 'description', 'permissions', 'created_at', 'updated_at']) &&
+        isValidRoleCode(request.resource.data.code) &&
+        request.resource.data.permissions is list &&
+        request.resource.data.permissions.size() <= 40;
       allow delete: if false;
     }
 
     match /login_history/{id} {
       allow read: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']);
       allow create: if isAuthenticated() &&
-        hasRequiredFields(['email', 'status', 'created_at']) &&
+        hasRequiredFields(['user_id', 'email', 'status', 'created_at']) &&
+        hasOnlyAllowedFields(['user_id', 'email', 'status', 'failure_reason', 'created_at']) &&
         isValidEmail(request.resource.data.email) &&
         request.resource.data.status in ['success', 'failed', 'logout'] &&
+        isOptStr(request.resource.data.failure_reason, 300) &&
+        isNonEmptyStr(request.resource.data.created_at, 60) &&
         request.resource.data.user_id == request.auth.uid;
       allow update, delete: if false;
     }
@@ -347,9 +554,19 @@ service cloud.firestore {
     match /audit_logs/{id} {
       allow read: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']);
       allow create: if isActiveAdmin() &&
-        hasRequiredFields(['action', 'module', 'created_at']) &&
+        hasRequiredFields(['user_id', 'action', 'module', 'created_at']) &&
+        hasOnlyAllowedFields([
+          'user_id', 'user_email', 'user_role', 'action', 'module',
+          'entity_type', 'entity_id', 'details_json', 'created_at'
+        ]) &&
+        isOptStr(request.resource.data.user_email, 200) &&
+        isOptStr(request.resource.data.user_role, 40) &&
         isNonEmptyStr(request.resource.data.action, 100) &&
         isNonEmptyStr(request.resource.data.module, 60) &&
+        isOptStr(request.resource.data.entity_type, 60) &&
+        isOptStr(request.resource.data.entity_id, 128) &&
+        request.resource.data.details_json is map &&
+        isNonEmptyStr(request.resource.data.created_at, 60) &&
         request.resource.data.user_id == request.auth.uid;
       allow update, delete: if false;
     }
@@ -357,7 +574,11 @@ service cloud.firestore {
     match /app_settings/{key} {
       allow read: if isActiveAdmin();
       allow create, update: if hasAnyRole(['super_admin', 'temple_admin']) &&
-        hasRequiredFields(['value_json']);
+        hasRequiredFields(['value_json']) &&
+        hasOnlyAllowedFields(['key', 'value_json', 'description', 'updated_by', 'updated_at']) &&
+        isOptStr(request.resource.data.description, 300) &&
+        isOptStr(request.resource.data.updated_by, 128) &&
+        isOptStr(request.resource.data.updated_at, 60);
       allow delete: if false;
     }
 
@@ -365,9 +586,13 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create, update: if hasAnyRole(['super_admin', 'temple_admin']) &&
         hasRequiredFields(['id', 'code', 'name_en', 'name_ta', 'location', 'capacity', 'is_active']) &&
+        hasOnlyAllowedFields(['id', 'code', 'name_en', 'name_ta', 'location', 'capacity', 'is_active', 'created_at', 'updated_at']) &&
+        isNonEmptyStr(request.resource.data.code, 40) &&
         isNonEmptyStr(request.resource.data.name_en, 150) &&
         isNonEmptyStr(request.resource.data.name_ta, 150) &&
-        isPosNum(request.resource.data.capacity);
+        isNonEmptyStr(request.resource.data.location, 200) &&
+        isPosNum(request.resource.data.capacity) &&
+        request.resource.data.is_active is bool;
       allow delete: if false;
     }
 
@@ -382,7 +607,16 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create: if hasAnyRole(['super_admin', 'temple_admin']) &&
         hasRequiredFields(['function_type_id', 'new_rate_paise', 'effective_date', 'created_at']) &&
-        isNonNegNum(request.resource.data.new_rate_paise);
+        hasOnlyAllowedFields([
+          'function_type_id', 'old_rate_paise', 'new_rate_paise',
+          'old_special_rate_paise', 'new_special_rate_paise',
+          'effective_date', 'reason', 'changed_by', 'changed_by_name', 'created_at'
+        ]) &&
+        isNonEmptyStr(request.resource.data.function_type_id, 128) &&
+        isNonNegNum(request.resource.data.new_rate_paise) &&
+        isDateYmd(request.resource.data.effective_date) &&
+        isOptStr(request.resource.data.reason, 300) &&
+        isNonEmptyStr(request.resource.data.created_at, 60);
       allow update, delete: if false;
     }
 
@@ -400,16 +634,29 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
         isValidBooking(request.resource.data);
-      allow update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager', 'accountant']) &&
-        isValidBooking(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'booking_code', 'function_rate_snapshot_paise', 'created_at']);
+      allow update: if (
+          hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
+          isValidBooking(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'booking_code', 'function_rate_snapshot_paise', 'created_by', 'created_at'])
+        ) || (
+          hasAnyRole(['accountant']) &&
+          isValidBooking(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'advance_paid_paise', 'total_paid_paise', 'remaining_balance_paise', 'payment_status', 'updated_at'
+          ])
+        );
       allow delete: if false;
     }
 
     match /mandabam_date_locks/{lockId} {
       allow read: if isActiveAdmin();
       allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
-        hasRequiredFields(['booking_id', 'booking_code', 'mandabam_id', 'function_date']);
+        hasRequiredFields(['booking_id', 'booking_code', 'mandabam_id', 'function_date']) &&
+        hasOnlyAllowedFields(['booking_id', 'booking_code', 'mandabam_id', 'function_date', 'created_at']) &&
+        isNonEmptyStr(request.resource.data.booking_id, 128) &&
+        isNonEmptyStr(request.resource.data.booking_code, 50) &&
+        isNonEmptyStr(request.resource.data.mandabam_id, 128) &&
+        isDateYmd(request.resource.data.function_date);
       allow delete: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']);
     }
 
@@ -417,9 +664,17 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create: if hasAnyRole(['super_admin', 'temple_admin']) &&
         isValidVessel(request.resource.data);
-      allow update: if isActiveAdmin() &&
-        isValidVessel(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'vessel_code', 'created_at']);
+      allow update: if (
+          hasAnyRole(['super_admin', 'temple_admin']) &&
+          isValidVessel(request.resource.data) &&
+          areImmutableFieldsUnchanged(['id', 'vessel_code', 'created_at'])
+        ) || (
+          isActiveAdmin() &&
+          isValidVessel(request.resource.data) &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'available_stock', 'damaged_stock', 'missing_stock', 'updated_at'
+          ])
+        );
       allow delete: if false;
     }
 
@@ -427,7 +682,18 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create: if isActiveAdmin() &&
         hasRequiredFields(['vessel_id', 'movement_type', 'quantity_delta', 'balance_after', 'created_at']) &&
-        isNonNegNum(request.resource.data.balance_after);
+        hasOnlyAllowedFields([
+          'vessel_id', 'movement_type', 'quantity_delta', 'balance_after',
+          'reference_type', 'reference_id', 'notes', 'created_by', 'created_by_name', 'created_at'
+        ]) &&
+        isNonEmptyStr(request.resource.data.vessel_id, 128) &&
+        request.resource.data.movement_type in [
+          'initial', 'adjustment_add', 'adjustment_remove', 'issue',
+          'return_usable', 'return_damaged', 'mark_missing', 'repair_restore'
+        ] &&
+        isNonNegNum(request.resource.data.balance_after) &&
+        isOptStr(request.resource.data.notes, 500) &&
+        isNonEmptyStr(request.resource.data.created_at, 60);
       allow update, delete: if false;
     }
 
@@ -436,27 +702,40 @@ service cloud.firestore {
       allow create: if isActiveAdmin() && isValidVesselIssue(request.resource.data);
       allow update: if isActiveAdmin() &&
         isValidVesselIssue(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'issue_code', 'rental_days', 'total_rental_paise', 'created_at']);
+        areImmutableFieldsUnchanged([
+          'id', 'issue_code', 'customer_id', 'issue_date', 'rental_days',
+          'total_rental_paise', 'issued_by', 'created_at'
+        ]);
       allow delete: if false;
     }
 
     match /vessel_returns/{id} {
       allow read: if isActiveAdmin();
       allow create: if isActiveAdmin() &&
-        hasRequiredFields(['id', 'return_code', 'issue_id', 'return_date', 'items', 'created_at']);
+        hasRequiredFields(['id', 'return_code', 'issue_id', 'return_date', 'items', 'created_at']) &&
+        hasOnlyAllowedFields([
+          'id', 'return_code', 'issue_id', 'issue_code', 'customer_id', 'customer_name',
+          'return_date', 'received_by', 'received_by_name', 'notes', 'items', 'created_at'
+        ]) &&
+        isDateYmd(request.resource.data.return_date) &&
+        request.resource.data.items is list &&
+        request.resource.data.items.size() > 0 &&
+        request.resource.data.items.size() <= 100 &&
+        isOptStr(request.resource.data.notes, 1000);
       allow update, delete: if false;
     }
 
     match /booking_payments/{id} {
       allow read: if isActiveAdmin();
       allow create: if hasAnyRole(['super_admin', 'temple_admin', 'accountant', 'booking_manager']) &&
-        isValidPaymentRecord(request.resource.data);
+        isValidPaymentRecord(request.resource.data, 'booking_id', 'booking_code');
       allow update, delete: if false;
     }
 
     match /vessel_payments/{id} {
       allow read: if isActiveAdmin();
-      allow create: if isActiveAdmin() && isValidPaymentRecord(request.resource.data);
+      allow create: if isActiveAdmin() &&
+        isValidPaymentRecord(request.resource.data, 'issue_id', 'issue_code');
       allow update, delete: if false;
     }
 
@@ -469,7 +748,11 @@ service cloud.firestore {
 
     match /idempotency_locks/{key} {
       allow read: if isActiveAdmin();
-      allow create: if isActiveAdmin() && hasRequiredFields(['reference_type', 'created_at']);
+      allow create: if isActiveAdmin() &&
+        hasRequiredFields(['reference_type', 'created_at']) &&
+        hasOnlyAllowedFields(['reference_type', 'created_at']) &&
+        isNonEmptyStr(request.resource.data.reference_type, 60) &&
+        isNonEmptyStr(request.resource.data.created_at, 60);
       allow update, delete: if false;
     }
 
@@ -478,7 +761,7 @@ service cloud.firestore {
       allow create: if isActiveAdmin() && isValidIncome(request.resource.data);
       allow update: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
         isValidIncome(request.resource.data) &&
-        areImmutableFieldsUnchanged(['id', 'income_code', 'created_at']) &&
+        areImmutableFieldsUnchanged(['id', 'income_code', 'source_type', 'source_id', 'created_by', 'created_at']) &&
         (resource.data.status == 'draft' ||
           (resource.data.status == 'posted' && request.resource.data.status == 'reversed' &&
             request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updated_at'])));
@@ -500,7 +783,8 @@ service cloud.firestore {
     match /financial_accounts/{id} {
       allow read: if isActiveAdmin();
       allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'accountant']) &&
-        isValidAccount(request.resource.data);
+        isValidAccount(request.resource.data) &&
+        (resource == null || areImmutableFieldsUnchanged(['id', 'account_code', 'created_at']));
       allow delete: if false;
     }
 
@@ -514,6 +798,7 @@ service cloud.firestore {
       allow read: if isActiveAdmin();
       allow create: if isActiveAdmin() && isValidReceipt(request.resource.data);
       allow update: if isActiveAdmin() &&
+        isValidReceipt(request.resource.data) &&
         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reprint_count']) &&
         request.resource.data.reprint_count == resource.data.reprint_count + 1;
       allow delete: if false;
@@ -522,7 +807,8 @@ service cloud.firestore {
     match /festivals_events/{id} {
       allow read: if isActiveAdmin();
       allow create, update: if hasAnyRole(['super_admin', 'temple_admin', 'booking_manager']) &&
-        isValidFestival(request.resource.data);
+        isValidFestival(request.resource.data) &&
+        (resource == null || areImmutableFieldsUnchanged(['id', 'event_code', 'created_by', 'created_at']));
       allow delete: if false;
     }
 
